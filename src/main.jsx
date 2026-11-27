@@ -7,7 +7,7 @@ import { loadUserState, saveUserState } from './userState.js';
 import { applyTheme } from './theme.js';
 import { LEAVES0, HIST0, TODISO, TOD, DAY, isoOf, BY, ROLEMAP } from './data.js';
 import { refreshPoll } from './refreshPoll.js';
-import { loadLeaves, persistLeaves } from './leave.js';
+import { checkLeaveSnapshot, loadLeaves, persistLeaves } from './leave.js';
 import { loadAttendance, mergeAtt, persistAtt } from './attendanceDb.js';
 import { loadBoard, persistBoard, clearCompletedTasks, loadAnnouncements, persistAnnouncements, subscribeBoard, subscribeTables } from './tasksDb.js';
 import { loadStaff } from './staff.js';
@@ -196,11 +196,23 @@ function App() {
   }, []);
   useEffect(() => {
     if (IS_DEMO) return;
-    if (!auth) { applyAtt({}); return; }
+    if (!auth) { applyAtt({}); applyLeaves([]); return; }
     let ok = true;
     const fresh = days => loadAttendance(days).then(f => { if (ok) applyAtt(days > 10 ? f : mergeAtt(attRef.current, f)); }).catch(e => { if (ok && days > 10) setSyncErr(e.message); });
     const initialAttendance = fresh(120);
-    const lv = () => { if (!saving.current.leave) loadLeaves().then(l => { if (ok && !saving.current.leave && JSON.stringify(l) !== JSON.stringify(leavesRef.current)) applyLeaves(l); }).catch(() => {}); };
+    let revision = null, confirmed = null, latest = 0;
+    const lv = async () => {
+      if (saving.current.leave) return;
+      const before = leavesRef.current, request = ++latest;
+      try {
+        const result = await checkLeaveSnapshot(confirmed === before ? revision : null);
+        if (!ok || request !== latest || saving.current.leave || leavesRef.current !== before) return;
+        if (result.leaves) applyLeaves(result.leaves);
+        revision = result.revision;
+        confirmed = leavesRef.current;
+      } catch (error) { if (ok && !confirmed) setSyncErr(error.message); }
+    };
+    lv();
     const at = () => { if (!saving.current.att) fresh(3); };
     let attTimer, leaveTimer;
     const refreshRecent = () => initialAttendance.then(() => { if (ok) at(); });
@@ -227,13 +239,6 @@ function App() {
     const t = setInterval(lv, 60000), vis = () => { if (!document.hidden) { refreshRecent(); lv(); if (Date.now() - lastStaff > 60000) staffNow(); } };
     document.addEventListener('visibilitychange', vis);
     return () => { ok = false; attPoll.stop(); unsub(); unsubStaff(); clearTimeout(sm); clearInterval(staffTick); clearTimeout(attTimer); clearTimeout(leaveTimer); clearInterval(t); document.removeEventListener('visibilitychange', vis); };
-  }, [auth]);
-  useEffect(() => {
-    if (IS_DEMO) return;
-    if (!auth) { applyLeaves([]); return; }
-    let ok = true;
-    loadLeaves().then(l => { if (ok) applyLeaves(l); }).catch(e => { if (ok) setSyncErr(e.message); });
-    return () => { ok = false; };
   }, [auth]);
   // Restore a saved session on load, and follow sign-outs from other tabs
   useEffect(() => {

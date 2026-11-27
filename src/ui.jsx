@@ -1,4 +1,5 @@
 import React from 'react';
+import { cachedPhoto, PHOTO_PREFIX } from './staffPhoto.js';
 import htm from 'htm';
 import { STAT_C } from './data.js';
 
@@ -98,7 +99,18 @@ const HAIR = ['#17110D','#2A1C13','#3D2A1A','#5A3F28','#1C1C20','#7B7B82'];
 const BGS = [['#2E3858','#141A2E'],['#4D2C1B','#1F120B'],['#2D3E3E','#121B1C'],['#3D2E49','#1A1222'],['#43392B','#1C1810'],['#303E2D','#131A12'],['#402C35','#1B1115'],['#2C3242','#12151C']];
 const TOPS = ['#0E3594','#2B3140','#E8E4DC','#FF9F0A','#1E5E52','#3C2F4D','#47506A','#7A2E3A'];
 let portraitId = 0;
+function StoredPortrait({ e }) {
+  const [loaded, setLoaded] = React.useState(null);
+  React.useEffect(() => {
+    let active = true;
+    import('./auth.js').then(({ supabase }) => cachedPhoto(supabase, e.photo))
+      .then(url => { if (active) setLoaded({ ref: e.photo, url }); }).catch(() => {});
+    return () => { active = false; };
+  }, [e.photo]);
+  return html`<${Portrait} e=${{ ...e, photo: loaded?.ref === e.photo ? loaded.url : '' }}/>`;
+}
 export function Portrait({ e }) {
+  if (e.photo?.startsWith(PHOTO_PREFIX)) return html`<${StoredPortrait} e=${e}/>`;
   if (e.photo) return html`<img src=${e.photo} alt=${'Photo of ' + e.name} style=${{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>`;
   const n = e.n, skin = SKIN[(n*5)%6], hc = HAIR[(n*7 + (n>20?1:0))%6], b = (n*3)%8, top = TOPS[(n*5+2)%8];
   const style = (e.g === 'f' ? ['long','bun','bob','long','curly'] : ['short','curly','crop','short','short'])[(n*3)%5];
