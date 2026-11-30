@@ -1,5 +1,5 @@
--- 0056: A small counter that goes up whenever someone's photo changes. The app uses it to download a photo only when it has really
--- changed, instead of every photo again each time the staff list refreshes (this was most of the data the app sent out). Run after 0055.
+-- 0057: A small counter that goes up whenever someone's photo changes. The app uses it to download a photo only when it has really
+-- changed, instead of every photo again each time the staff list refreshes (this was most of the data the app sent out). Run after 0056.
 
 alter table public.employees add column if not exists photo_rev integer not null default 0;
 update public.employees set photo_rev = 1 where photo <> '' and photo_rev = 0;
