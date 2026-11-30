@@ -10,9 +10,10 @@ import { refreshPoll } from './refreshPoll.js';
 import { checkLeaveSnapshot, loadLeaves, persistLeaves } from './leave.js';
 import { loadAttendance, mergeAtt, persistAtt } from './attendanceDb.js';
 import { loadBoard, persistBoard, clearCompletedTasks, loadAnnouncements, persistAnnouncements, subscribeBoard, subscribeTables } from './tasksDb.js';
+import { cleanRetiredPhotos } from './staffPhoto.js';
 import { loadStaff, onStaffPhotos } from './staff.js';
 import { Login, SetPassword } from './screens/Login.jsx';
-import { authEnabled, currentSession, resolveUser, onAuthChange, signOutAuth, isLinkFlow, resetFlow } from './auth.js';
+import { supabase, authEnabled, currentSession, resolveUser, onAuthChange, signOutAuth, isLinkFlow, resetFlow } from './auth.js';
 import { Home } from './screens/Home.jsx';
 import { EmployeeForm } from './screens/EmployeeForm.jsx';
 import { Profile } from './screens/Profile.jsx';
@@ -116,6 +117,21 @@ function App() {
       .catch(e => { setSyncErr(e.message || 'Could not save. Try again.'); return loadLeaves(); })
       .then(l => { if (l) applyLeaves(l); }).catch(() => {}).finally(() => { saving.current.leave--; });
   };
+  const leaveViewer = useRef(auth);
+  leaveViewer.current = auth;
+  const submitRequest = async request => {
+    if (IS_DEMO) { applyLeaves([request, ...leavesRef.current]); return; }
+    saving.current.leave++;
+    try {
+      await persistLeaves([], [request]);
+      // The insert is acknowledged. A failed readback must not make the user send it again.
+      const before = leavesRef.current;
+      try {
+        const rows = await loadLeaves();
+        if (leaveViewer.current === auth && leavesRef.current === before) applyLeaves(rows);
+      } catch { if (leaveViewer.current === auth) setSyncErr('Leave saved. Could not refresh the list.'); }
+    } finally { saving.current.leave--; }
+  };
   const updateReady = useUpdateAvailable();
   const [pwOpen, setPwOpen] = useState(false), [tour, setTour] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -202,7 +218,7 @@ function App() {
     const initialAttendance = fresh(120);
     let revision = null, confirmed = null, latest = 0;
     const lv = async () => {
-      if (saving.current.leave) return;
+      if (document.hidden || saving.current.leave) return;
       const before = leavesRef.current, request = ++latest;
       try {
         const result = await checkLeaveSnapshot(confirmed === before ? revision : null);
@@ -241,6 +257,26 @@ function App() {
     document.addEventListener('visibilitychange', vis);
     return () => { ok = false; attPoll.stop(); unsub(); unsubStaff(); clearTimeout(sm); clearInterval(staffTick); clearTimeout(attTimer); clearTimeout(leaveTimer); clearInterval(t); document.removeEventListener('visibilitychange', vis); };
   }, [auth]);
+  useEffect(() => {
+    if (IS_DEMO || auth?.role !== 'admin') return;
+    let running = false;
+    const key = 'mp-photo-cleanup-' + auth.user.n;
+    const run = async () => {
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        if (Date.now() - Number(localStorage.getItem(key)) >= 86400000) {
+          await cleanRetiredPhotos(supabase);
+          localStorage.setItem(key, String(Date.now()));
+        }
+      } catch (error) { console.warn('Staff photo cleanup will retry.'); }
+      finally { running = false; }
+    };
+    run();
+    const timer = setInterval(run, 3600000);
+    document.addEventListener('visibilitychange', run);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', run); };
+  }, [auth?.user.n, auth?.role]);
   // Restore a saved session on load, and follow sign-outs from other tabs
   useEffect(() => {
     if (!authEnabled) return;
@@ -447,7 +483,7 @@ function App() {
     : nav.view === 'calendar' ? html`<${CalendarView} leaves=${leaves} open=${open} key=${ver}/>`
     : nav.view === 'attendance' && role === 'admin' ? html`<${AttendancePage} att=${att} leaves=${leaves} open=${open} user=${user}/>`
     : nav.view === 'hours' ? html`<${MyHours} user=${user} att=${att} setAtt=${setAtt} leaves=${leaves}/>`
-    : nav.view === 'leaves' ? html`<${MyLeaves} leaves=${leaves} setLeaves=${setLeaves} user=${user} key=${ver}/>`
+    : nav.view === 'leaves' ? html`<${MyLeaves} leaves=${leaves} setLeaves=${setLeaves} submitRequest=${submitRequest} user=${user} key=${user.n}/>`
     : nav.view === 'paygen' && role === 'admin' ? html`<${PayslipGenerator}/>`
     : nav.view === 'requests' && role === 'admin' ? html`<${Requests} user=${user} leaves=${leaves} setLeaves=${setLeaves} open=${open} pay=${pay}/>`
     : nav.view === 'announcements' ? html`<${Announcements} ann=${ann} setAnn=${setAnn} user=${user} role=${role}/>`

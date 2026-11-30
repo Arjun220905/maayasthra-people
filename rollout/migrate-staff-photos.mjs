@@ -11,7 +11,7 @@ const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 const { data: { user }, error } = await client.auth.getUser(STAFF_ADMIN_JWT);
 const admin = await client.rpc('is_admin');
 if (error || !user || admin.error || !admin.data) throw Error('An active admin session is required.');
-const uploader = { storage: client.storage, auth: { getSession: async () => ({ data: { session: { user } } }) } };
+const uploader = { rpc: client.rpc.bind(client), storage: client.storage, auth: { getSession: async () => ({ data: { session: { user } } }) } };
 let after = 0, moved = 0, changed = 0;
 for (;;) {
   const { data, error } = await client.from('employees').select('id,photo').like('photo','data:image/%').gt('id',after).order('id').limit(10);

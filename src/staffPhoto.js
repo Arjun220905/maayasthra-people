@@ -18,11 +18,23 @@ export async function storeStaffPhoto(client, photo) {
   const hash = await digest(bytes);
   const path = uid + '/' + hash + '.' + match[1];
   const bucket = client.storage.from(PHOTO_BUCKET);
-  const { error } = await bucket.upload(path, bytes, { contentType: 'image/' + match[1], cacheControl: '3600', upsert: false });
+  const upload = name => bucket.upload(name, bytes, { contentType: 'image/' + match[1], cacheControl: '3600', upsert: false });
+  const { error } = await upload(path);
   if (error) {
-    if (String(error.statusCode) !== '409' && error.error !== 'Duplicate') throw Error('Could not upload the staff picture.');
-    const existing = await bucket.download(path);
-    if (existing.error || await digest(await existing.data.arrayBuffer()) !== hash) throw Error('Could not verify the stored picture.');
+    const duplicate = String(error.statusCode) === '409' || error.error === 'Duplicate';
+    const retired = await client.rpc('staff_photo_retired', { p_path: path });
+    if (retired.error || (!retired.data && !duplicate)) throw Error('Could not upload the staff picture.');
+    if (!retired.data) {
+      const existing = await bucket.download(path);
+      if (!existing.error) {
+        if (await digest(await existing.data.arrayBuffer()) !== hash) throw Error('Could not verify the stored picture.');
+        return PHOTO_PREFIX + path;
+      }
+    }
+    // A detached or expired private upload cannot be reused. Upload the supplied bytes afresh.
+    const freshPath = uid + '/' + crypto.randomUUID() + '/' + hash + '.' + match[1];
+    if ((await upload(freshPath)).error) throw Error('Could not upload the staff picture.');
+    return PHOTO_PREFIX + freshPath;
   }
   return PHOTO_PREFIX + path;
 }
@@ -49,4 +61,14 @@ export function cachedPhoto(client, ref) {
       });
   }
   return downloads.get(ref).promise;
+}
+
+// Storage removes both metadata and bytes. SQL selects only expired, unreferenced photos.
+export async function cleanRetiredPhotos(client) {
+  const { data, error } = await client.rpc('claim_retired_staff_photos');
+  if (error) throw error;
+  if (data.length) {
+    const removal = await client.storage.from(PHOTO_BUCKET).remove(data);
+    if (removal.error) throw removal.error;
+  }
 }
