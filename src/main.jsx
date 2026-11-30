@@ -9,7 +9,7 @@ import { LEAVES0, HIST0, TODISO, TOD, DAY, isoOf, BY, ROLEMAP } from './data.js'
 import { loadLeaves, persistLeaves } from './leave.js';
 import { loadAttendance, mergeAtt, persistAtt } from './attendanceDb.js';
 import { loadBoard, persistBoard, clearCompletedTasks, loadAnnouncements, persistAnnouncements, subscribeBoard, subscribeTables } from './tasksDb.js';
-import { loadStaff } from './staff.js';
+import { loadStaff, onStaffPhotos } from './staff.js';
 import { Login, SetPassword } from './screens/Login.jsx';
 import { authEnabled, currentSession, resolveUser, onAuthChange, signOutAuth, isLinkFlow, resetFlow } from './auth.js';
 import { Home } from './screens/Home.jsx';
@@ -213,9 +213,10 @@ function App() {
       bump();
     }).catch(() => {}); };
     const unsubStaff = subscribeTables('mp-staff', ['employees'], () => { clearTimeout(sm); sm = setTimeout(staffNow, 400); });
-    const staffTick = setInterval(staffNow, 300000);
+    onStaffPhotos(() => bump());
+    const staffTick = setInterval(() => { if (!document.hidden) staffNow(); }, 300000);
     const unsub = subscribeTables('mp-live', ['attendance_days', 'leave_requests'], poke);
-    const t = setInterval(() => { at(); lv(); }, 60000), vis = () => { if (!document.hidden) { at(); lv(); if (Date.now() - lastStaff > 60000) staffNow(); } };
+    const t = setInterval(() => { if (!document.hidden) { at(); lv(); } }, 60000), vis = () => { if (!document.hidden) { at(); lv(); if (Date.now() - lastStaff > 60000) staffNow(); } };
     document.addEventListener('visibilitychange', vis);
     return () => { ok = false; unsub(); unsubStaff(); clearTimeout(sm); clearInterval(staffTick); clearTimeout(tm); clearInterval(t); document.removeEventListener('visibilitychange', vis); };
   }, [auth]);
@@ -277,7 +278,7 @@ function App() {
     if (!auth) return;
     refreshBoard(true);
     let t = 0; const poke = () => { clearTimeout(t); t = setTimeout(() => refreshBoard(false), 300); };
-    const unsub = subscribeBoard(poke), poll = setInterval(() => refreshBoard(false), 45000), vis = () => { if (!document.hidden) refreshBoard(false); };
+    const unsub = subscribeBoard(poke), poll = setInterval(() => { if (!document.hidden) refreshBoard(false); }, 120000), vis = () => { if (!document.hidden) refreshBoard(false); };
     document.addEventListener('visibilitychange', vis);
     return () => { unsub(); clearInterval(poll); clearTimeout(t); document.removeEventListener('visibilitychange', vis); };
   }, [auth && auth.user.n]);

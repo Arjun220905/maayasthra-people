@@ -388,6 +388,20 @@ as('vijay'); await m.loadStaff();
 const fin3 = await m.supabase.from('tasks').update({ done: true, cols: ['done'], prev: [ids.abines, ids.yogan] }).eq('id', 'fin1');
 t('an admin can complete it', !fin3.error && (await q('select done from tasks where id=$1', ['fin1']))[0].done === true);
 
+// ================= STAFF PHOTOS ARE FETCHED ONLY WHEN THEY CHANGE =================
+as('vijay'); await m.loadStaff();
+await db.exec("update employees set photo = 'data:image/jpeg;base64,AAAA' where id = " + ids.abines);
+const rev1 = (await q('select photo_rev from employees where id=$1', [ids.abines]))[0].photo_rev;
+await db.exec("update employees set bio = 'hello' where id = " + ids.abines);
+t('a photo change raises its counter, any other change does not', rev1 >= 1 && (await q('select photo_rev from employees where id=$1', [ids.abines]))[0].photo_rev === rev1);
+await m.loadStaff();
+t('the staff list loads without the photo itself', m.data.BY[ids.abines] && m.data.BY[ids.abines].photo === '');
+await wait(300);
+t('and the photo arrives right after', m.data.BY[ids.abines].photo === 'data:image/jpeg;base64,AAAA');
+await db.exec("update employees set photo = '' where id = " + ids.abines);
+await m.loadStaff(); await wait(300);
+t('removing a photo clears it', m.data.BY[ids.abines].photo === '');
+
 // ================= PERSONAL NOTES =================
 as('abines'); await m.loadStaff();
 const nA = await m.supabase.from('notes').insert({ employee_id: ids.abines, title: 'Mine', body: 'private text' }).select('id, title').single();
