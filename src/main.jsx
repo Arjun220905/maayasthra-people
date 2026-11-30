@@ -10,7 +10,7 @@ import { refreshPoll } from './refreshPoll.js';
 import { checkLeaveSnapshot, loadLeaves, persistLeaves } from './leave.js';
 import { loadAttendance, mergeAtt, persistAtt } from './attendanceDb.js';
 import { loadBoard, persistBoard, clearCompletedTasks, loadAnnouncements, persistAnnouncements, subscribeBoard, subscribeTables } from './tasksDb.js';
-import { loadStaff } from './staff.js';
+import { loadStaff, onStaffPhotos } from './staff.js';
 import { Login, SetPassword } from './screens/Login.jsx';
 import { authEnabled, currentSession, resolveUser, onAuthChange, signOutAuth, isLinkFlow, resetFlow } from './auth.js';
 import { Home } from './screens/Home.jsx';
@@ -227,7 +227,8 @@ function App() {
       bump();
     }).catch(() => {}); };
     const unsubStaff = subscribeTables('mp-staff', ['employees'], () => { clearTimeout(sm); sm = setTimeout(staffNow, 400); });
-    const staffTick = setInterval(staffNow, 300000);
+    onStaffPhotos(() => bump());
+    const staffTick = setInterval(() => { if (!document.hidden) staffNow(); }, 300000);
     const attPoll = refreshPoll(refreshRecent, 60000);
     const unsub = subscribeTables('mp-live', ['attendance_days', 'leave_requests'], event => {
       if (event.table === 'attendance_days') {

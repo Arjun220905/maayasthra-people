@@ -17,20 +17,50 @@ const toRow = e => ({
 
 // Replace the in-memory directory with what the database holds. Private details come back only for the rows this person may see.
 let staffLoad = 0;
+// Photos are the heavy part of the staff list, so the list loads without them. Each photo is downloaded once, and again only when its
+// counter (photo_rev) changes. Until it arrives the person shows the usual placeholder avatar. If the counter column does not exist yet
+// (migration 0056 not run), everything loads together as before.
+const COLS = 'id, emp_code, email, name, job_title, department, city, join_date, birth_date, status, role, manager_id, shift_start, shift_end, bio, photo_rev';
+const photoCache = new Map(), photoBusy = new Set();
+let photoListener = null;
+export const onStaffPhotos = fn => { photoListener = fn; };
+async function fetchPhotos(ids) {
+  const want = ids.filter(id => !photoBusy.has(id)); want.forEach(id => photoBusy.add(id));
+  for (let i = 0; i < want.length; i += 10) {
+    const chunk = want.slice(i, i + 10);
+    try {
+      const { data, error } = await supabase.from('employees').select('id, photo, photo_rev').in('id', chunk);
+      if (error || !data) continue;
+      data.forEach(r => { photoCache.set(r.id, { rev: r.photo_rev, photo: r.photo || '' }); if (BY[r.id]) BY[r.id].photo = r.photo || ''; });
+      if (photoListener) photoListener();
+    } catch (x) { /* the placeholder stays; the next refresh tries again */ }
+    finally { chunk.forEach(id => photoBusy.delete(id)); }
+  }
+}
 export async function loadStaff() {
   const request = ++staffLoad;
+  let light = true;
   const [a, b] = await Promise.all([
-    readAll(() => supabase.from('employees').select('*').order('id'), 'Could not load the staff list.'),
+    readAll(() => supabase.from('employees').select(COLS).order('id'), 'x').catch(() => { light = false; return readAll(() => supabase.from('employees').select('*').order('id'), 'Could not load the staff list.'); }),
     readAll(() => supabase.from('employee_private').select('*').order('employee_id'), 'Could not load the staff list.')
   ]);
   // A newer login/refresh owns the shared directory. Never let an older
   // privileged response restore private contacts after an account switch.
   if (request !== staffLoad) throw new Error('The staff list was refreshed again. Please try again.');
   const priv = {}; b.forEach(p => { priv[p.employee_id] = p; });
+  const stale = [];
+  a.forEach(r => {
+    if (light) {
+      const c = photoCache.get(r.id);
+      if (!r.photo_rev) { photoCache.delete(r.id); r.photo = ''; }
+      else { r.photo = c ? c.photo : ''; if (!c || c.rev !== r.photo_rev) stale.push(r.id); }
+    } else photoCache.set(r.id, { rev: null, photo: r.photo || '' });
+  });
   EMP.splice(0, EMP.length, ...a.map(r => toApp(r, priv[r.id])));
   Object.keys(BY).forEach(k => delete BY[k]); Object.keys(ROLEMAP).forEach(k => delete ROLEMAP[k]);
   a.forEach((r, i) => { BY[r.id] = EMP[i]; ROLEMAP[r.id] = r.role; });
   DEPTS.splice(0, DEPTS.length, ...[...new Set(EMP.map(e => e.dept).filter(Boolean))].sort());
+  if (stale.length) fetchPhotos(stale);
 }
 
 const upsertPrivate = async (id, e, base) => {
